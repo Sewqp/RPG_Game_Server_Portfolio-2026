@@ -10,45 +10,45 @@ PacketHandler& PacketHandler::GetInstance() {
     return instance;
 }
 
-void PacketHandler::Handle(std::shared_ptr<Session> session, std::vector<char>& packet) {
-    if (packet.size() < sizeof(PacketHeader)) {
+void PacketHandler::Handle(std::shared_ptr<Session> session, char* data, size_t size) {
+    if (size < sizeof(PacketHeader)) {
         AsyncLogger::GetInstance().LogError(
-            "패킷 크기 오류. Size: " + std::to_string(packet.size()));
+            "패킷 크기 오류. Size: " + std::to_string(size));
         return;
     }
 
-    PacketHeader* header = reinterpret_cast<PacketHeader*>(packet.data());
+    PacketHeader* header = reinterpret_cast<PacketHeader*>(data);
 
     switch (header->id) {
     case PacketID::ADVENTURE_INFO:
-        OnAdventureInfo(session, reinterpret_cast<PKT_Adventure*>(packet.data()));
+        OnAdventureInfo(session, reinterpret_cast<PKT_Adventure*>(data));
         break;
     case PacketID::GUILD_INFO:
-        OnGuildInfo(session, reinterpret_cast<PKT_Guild*>(packet.data()));
+        OnGuildInfo(session, reinterpret_cast<PKT_Guild*>(data));
         break;
     case PacketID::CHARACTER_INFO:
-        OnCharacterInfo(session, reinterpret_cast<PKT_Character*>(packet.data()));
+        OnCharacterInfo(session, reinterpret_cast<PKT_Character*>(data));
         break;
     case PacketID::CHARACTER_STAT_INFO:
-        OnCharacterStat(session, reinterpret_cast<PKT_CharacterStat*>(packet.data()));
+        OnCharacterStat(session, reinterpret_cast<PKT_CharacterStat*>(data));
         break;
     case PacketID::ITEM_DICTIONARY_INFO:
-        OnItemDictionary(session, reinterpret_cast<PKT_ItemDictionary*>(packet.data()));
+        OnItemDictionary(session, reinterpret_cast<PKT_ItemDictionary*>(data));
         break;
     case PacketID::ITEM_INSTANCE_INFO:
-        OnItemInstance(session, reinterpret_cast<PKT_ItemInstance*>(packet.data()));
+        OnItemInstance(session, reinterpret_cast<PKT_ItemInstance*>(data));
         break;
     case PacketID::INVENTORY_INFO:
-        OnInventory(session, reinterpret_cast<PKT_Inventory*>(packet.data()));
+        OnInventory(session, reinterpret_cast<PKT_Inventory*>(data));
         break;
     case PacketID::AUCTION_INFO:
-        OnAuction(session, reinterpret_cast<PKT_Auction*>(packet.data()));
+        OnAuction(session, reinterpret_cast<PKT_Auction*>(data));
         break;
     case PacketID::ENTER_ROOM:
-        OnEnterRoom(session, reinterpret_cast<PKT_EnterRoom*>(packet.data()));
+        OnEnterRoom(session, reinterpret_cast<PKT_EnterRoom*>(data));
         break;
     case PacketID::LEAVE_ROOM:
-        OnLeaveRoom(session, reinterpret_cast<PKT_LeaveRoom*>(packet.data()));
+        OnLeaveRoom(session, reinterpret_cast<PKT_LeaveRoom*>(data));
         break;
     default:
         AsyncLogger::GetInstance().LogError(

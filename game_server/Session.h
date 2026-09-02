@@ -8,6 +8,7 @@
 #include <mutex>
 #include <atomic>
 #include "RingBuffer.h"
+#include "Packet.h"
 
 enum class IO_TYPE { RECV, SEND, ACCEPT };
 
@@ -43,7 +44,7 @@ private:
     ExOverlapped m_recvOverlapped;
     ExOverlapped m_sendOverlapped;
 
-    std::mutex                   m_sendLock;
-    std::queue<std::vector<char>> m_sendQueue;
-    std::atomic<bool>            m_isSending{ false };
+    std::mutex               m_sendLock;
+    std::queue<PacketBuffer> m_sendQueue;
+    std::atomic<bool>        m_isSending{ false };
 };

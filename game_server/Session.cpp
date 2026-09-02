@@ -1,6 +1,8 @@
 #include "Session.h"
 #include "AsyncLogger.h"
 #include "PacketHandler.h"
+#include "PacketBufferPool.h"
+#include <cstring>
 
 extern std::atomic<uint64_t> GSessionIdAllocator;
 
@@ -49,7 +51,16 @@ void Session::PostRecv() {
 }
 
 void Session::PostSend(char* data, size_t size) {
-    std::vector<char> sendData(data, data + size);
+    if (size > PacketBufferPool::BLOCK_SIZE) {
+        AsyncLogger::GetInstance().LogError(
+            "PostSend 크기 초과. Size: " + std::to_string(size));
+        return;
+    }
+
+    PacketBuffer sendData;
+    sendData.buffer = PacketBufferPool::GetInstance().Acquire();
+    sendData.size = size;
+    std::memcpy(sendData.data(), data, size);
     {
         std::lock_guard<std::mutex> lock(m_sendLock);
         m_sendQueue.push(std::move(sendData));
@@ -67,13 +78,13 @@ void Session::RegisterSend() {
         return;
     }
 
-    std::vector<char>& data = m_sendQueue.front();
+    PacketBuffer& data = m_sendQueue.front();
 
     // [base만 초기화 — shared_ptr까지 날리면 안 됨]
     ZeroMemory(&m_sendOverlapped, sizeof(OVERLAPPED));
     m_sendOverlapped.io_type = IO_TYPE::SEND;
     m_sendOverlapped.wsa_buf.buf = data.data();
-    m_sendOverlapped.wsa_buf.len = static_cast<ULONG>(data.size());
+    m_sendOverlapped.wsa_buf.len = static_cast<ULONG>(data.size);
     m_sendOverlapped.keepAlive = shared_from_this(); // [Overlapped에 수명 연결]
 
     DWORD sendBytes = 0;
@@ -111,5 +122,5 @@ void Session::OnRecvCompleted(int bytes) {
         return;
     }
     while (auto pkt = m_ringBuffer.TryAssemblePacket())
-        PacketHandler::GetInstance().Handle(shared_from_this(), *pkt);
+        PacketHandler::GetInstance().Handle(shared_from_this(), pkt->data(), pkt->size);
 }

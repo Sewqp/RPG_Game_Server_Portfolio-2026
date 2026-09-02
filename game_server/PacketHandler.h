@@ -1,13 +1,13 @@
 #pragma once
 #include <memory>
-#include <vector>
+#include <cstddef>
 #include "Session.h"
 #include "Packet.h"
 
 class PacketHandler {
 public:
     static PacketHandler& GetInstance();
-    void Handle(std::shared_ptr<Session> session, std::vector<char>& packet);
+    void Handle(std::shared_ptr<Session> session, char* data, size_t size);
 private:
     PacketHandler() = default;
     ~PacketHandler() = default;

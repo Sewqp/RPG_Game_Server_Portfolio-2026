@@ -1,5 +1,16 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
+#include <memory>
+
+// [풀에서 대여한 고정 크기 블록 + 실제 데이터 길이를 함께 들고 다니는 래퍼]
+// [참조 카운트가 0이 되면 PacketBufferPool로 자동 반납됨]
+struct PacketBuffer {
+    std::shared_ptr<char[]> buffer;
+    size_t size = 0;
+
+    char* data() const { return buffer.get(); }
+};
 
 // ---------------------------------------------------------
 // 1. Enum 정의

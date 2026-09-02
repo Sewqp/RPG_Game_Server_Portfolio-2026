@@ -18,7 +18,7 @@ public:
     size_t GetReadableSize() const;
     size_t GetWritableSize() const;
 
-    std::optional<std::vector<char>> TryAssemblePacket();
+    std::optional<PacketBuffer> TryAssemblePacket();
 
 private:
     std::array<char, BUFFER_SIZE> m_buffer{};

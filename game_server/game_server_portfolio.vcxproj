@@ -151,6 +151,7 @@
     <ClInclude Include="DBManager.h" />
     <ClInclude Include="IocpCore.h" />
     <ClInclude Include="Packet.h" />
+    <ClInclude Include="PacketBufferPool.h" />
     <ClInclude Include="PacketHandler.h" />
     <ClInclude Include="RedisManager.h" />
     <ClInclude Include="RingBuffer.h" />
@@ -166,6 +167,7 @@
     <ClCompile Include="Dbmanager.cpp" />
     <ClCompile Include="IocpCore.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="PacketBufferPool.cpp" />
     <ClCompile Include="Packethandler.cpp" />
     <ClCompile Include="Redismanager.cpp" />
     <ClCompile Include="RingBuffer.cpp" />

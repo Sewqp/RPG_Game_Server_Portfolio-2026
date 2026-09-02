@@ -1,4 +1,5 @@
 #include "RingBuffer.h"
+#include "PacketBufferPool.h"
 #include <cstring>
 #include <algorithm>
 
@@ -64,7 +65,7 @@ size_t RingBuffer::GetWritableSize() const {
     return BUFFER_SIZE - m_dataSize;
 }
 
-std::optional<std::vector<char>> RingBuffer::TryAssemblePacket() {
+std::optional<PacketBuffer> RingBuffer::TryAssemblePacket() {
     // [헤더 크기만큼 데이터가 쌓였는지 먼저 확인]
     if (m_dataSize < sizeof(PacketHeader))
         return std::nullopt;
@@ -84,8 +85,10 @@ std::optional<std::vector<char>> RingBuffer::TryAssemblePacket() {
     if (m_dataSize < totalSize)
         return std::nullopt; // [아직 다 안 모임]
 
-    // [완성된 패킷을 vector로 복사 후 읽기 포인터 전진]
-    std::vector<char> packet(totalSize);
+    // [완성된 패킷을 풀에서 빌린 블록으로 복사 후 읽기 포인터 전진]
+    PacketBuffer packet;
+    packet.buffer = PacketBufferPool::GetInstance().Acquire();
+    packet.size = totalSize;
     Read(packet.data(), totalSize);
     return packet;
 }
