@@ -4,6 +4,7 @@
 #include <memory>
 #include <array>
 #include <queue>
+#include <string>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -29,13 +30,21 @@ public:
     void PostRecv();
     void PostSend(char* data, size_t size);
 
-    void SendCompleted();
+    void SendCompleted(DWORD transferred);
     void OnRecvCompleted(int bytes);
 
 private:
     void RegisterSend();
+    void StopSendLocked();
 
 private:
+    // 이 연결의 수신 처리는 다음 PostRecv보다 먼저 끝난다.
+    friend class PacketHandler;
+    friend class RoomManager;
+    bool m_dungeonClosed = false;  // RoomManager mutex_로 보호
+    uint64_t m_statCharacter = 0;
+    uint64_t m_statUser = 0;
+    std::string m_loginFingerprint;
     SOCKET   m_sock;
     uint64_t m_sessionId = 0;
 
@@ -46,5 +55,7 @@ private:
 
     std::mutex               m_sendLock;
     std::queue<PacketBuffer> m_sendQueue;
-    std::atomic<bool>        m_isSending{ false };
+    size_t m_sendOffset = 0;
+    bool m_isSending = false;
+    bool m_sendStopped = false;
 };

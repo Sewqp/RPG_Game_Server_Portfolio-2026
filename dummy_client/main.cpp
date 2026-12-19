@@ -259,7 +259,7 @@ int main() {
     std::cout << "접속 실패    : " << g_failed.load()    << "\n";
     std::cout << "총 패킷 송신 : " << totalPkts          << "\n";
     std::cout << "송신 오류    : " << g_sendErrors.load() << "\n";
-    std::cout << "평균 처리량  : " << static_cast<int>(pps) << " pkt/s\n";
+    std::cout << "평균 송신량  : " << static_cast<int>(pps) << " pkt/s\n";
     std::cout << "총 데이터    : " << totalBytes / 1024   << " KB ("
               << totalBytes << " bytes)\n";
 

@@ -1,0 +1,13 @@
+MySQL and Redis temporary loopback, no production data
+after
+tcp cap=0 bytes=562/562 sends=3 exact=1
+tcp cap=1 bytes=562/562 sends=562 exact=1
+tcp cap=7 bytes=562/562 sends=82 exact=1
+tcp cap=64 bytes=562/562 sends=10 exact=1
+tcp cap=511 bytes=562/562 sends=4 exact=1
+rejected hp=100 pending=1
+retry hp=73 pending=0
+missing_row pending=1
+row_returned hp=49 pending=0
+stale_ack rejected=1 latest_hp=31 pending=0
+passed=7/7 normal_and_repeat=ok

@@ -20,7 +20,7 @@ async function authMiddleware(req, res, next) {
     }
 
     const stored = await redis.get(SESSION_CACHE_KEY + payload.userId);
-    if (!stored) {
+    if (!stored || stored !== token) {
         return res.status(401).json({ message: '만료된 세션입니다.' });
     }
 

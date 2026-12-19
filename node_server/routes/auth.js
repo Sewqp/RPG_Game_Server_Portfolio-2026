@@ -53,7 +53,7 @@ router.post('/auth/login', async (req, res, next) => {
             return res.status(401).json({ message: '아이디 또는 비밀번호가 틀립니다.' });
         }
 
-        const token = jwt.sign({ userId: user_id, username }, JWT_SECRET, { expiresIn: SESSION_TTL });
+        const token = jwt.sign({ userId: user_id, username }, JWT_SECRET, { expiresIn: SESSION_TTL, jwtid: require('node:crypto').randomUUID() });
         await redis.set(SESSION_CACHE_KEY + user_id, token, 'EX', SESSION_TTL);
 
         logger.info('로그인 성공: ' + username);
@@ -69,6 +69,32 @@ router.post('/auth/logout', authMiddleware, async (req, res, next) => {
         await redis.del(SESSION_CACHE_KEY + req.user.userId);
         logger.info('로그아웃: ' + req.user.username);
         res.json({ message: '로그아웃 완료.' });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/auth/stat-ticket', authMiddleware, async (req, res, next) => {
+    // BIGINT를 JS Number로 변환하지 않는다.
+    const id = req.body?.characterId;
+    if (typeof id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(id) ||
+        BigInt(id) > 18446744073709551615n || !Number.isSafeInteger(req.user.userId)) {
+        return res.sendStatus(400);
+    }
+    try {
+        const user = req.user.userId;
+        const [rows] = await pool.execute(
+            'SELECT 1 FROM character_owner WHERE user_id=? AND character_id=?', [user,id]);
+        if (!rows.length) return res.sendStatus(403);
+        const ticket = require('node:crypto').randomBytes(32).toString('hex');
+        const issued = await redis.eval(
+            "local s=redis.call('GET',KEYS[1]); if not s or s~=ARGV[1] then return 0 end; " +
+            "local v=ARGV[2]..':'..ARGV[3]..':'..redis.sha1hex(s); " +
+            "if redis.call('SET',KEYS[2],v,'NX','EX',30) then return 1 end; return 0",
+            2, SESSION_CACHE_KEY+user, 'stat_ticket:'+ticket,
+            req.headers.authorization.slice(7), String(user), id);
+        if (!issued) return res.sendStatus(401);
+        res.set('Cache-Control','no-store').json({ticket, expiresIn:30});
     } catch (err) {
         next(err);
     }

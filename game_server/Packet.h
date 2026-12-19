@@ -25,7 +25,12 @@ enum class PacketID : uint16_t {
     INVENTORY_INFO       = 1006,
     AUCTION_INFO         = 1007,
     ENTER_ROOM           = 1008,
-    LEAVE_ROOM           = 1009
+    LEAVE_ROOM           = 1009,
+    STAT_QUERY           = 1010,
+    STAT_DENIED          = 1011,
+    DUNGEON_HIT          = 1012,
+    DUNGEON_STATE        = 1013,
+    DUNGEON_RESULT       = 1014
 };
 
 enum class Status       : uint8_t  { NORMAL = 0, BANNED = 1 };
@@ -148,7 +153,51 @@ struct PKT_LeaveRoom {
     PacketHeader header;
     uint64_t character_id;
     uint32_t map_id;
+    uint64_t room_id;
 };
 
+// 첫 조회는 인증 서버의 32바이트 일회용 표를 사용한다. 같은 연결의 재조회는 0으로 채운다.
+struct PKT_StatQuery {
+    PacketHeader header;
+    uint64_t character_id;
+    uint8_t ticket[32];
+};
+
+enum class DungeonCode : uint8_t {
+    Ok, Denied, Occupied, NotMember, Stale, Busy, Retry, Left
+};
+enum class DungeonPhase : uint8_t { Lobby, Guard, Boss, Settling, Clear };
+struct PKT_DungeonAction {
+    PacketHeader header;
+    uint64_t room_id;
+    uint32_t attack_sequence; // 방 입장 후 캐릭터별로 0부터 증가
+};
+struct PKT_DungeonResult {
+    PacketHeader header;
+    DungeonCode code;
+    DungeonPhase phase;
+    uint16_t players;
+    uint32_t map_id;
+    uint64_t room_id;
+    uint32_t revision;
+    uint32_t enemy_hp;
+    uint32_t next_attack;
+    uint32_t my_tokens; // 해당 판 지급량. 재조회 시에도 같은 값
+};
+static_assert(sizeof(PKT_DungeonResult)==36);
+inline PKT_DungeonResult DungeonError(DungeonCode reason){
+    PKT_DungeonResult result{};
+    result.header={sizeof(result),PacketID::DUNGEON_RESULT};
+    result.code=reason;
+    return result;
+}
+
 #pragma pack(pop)
+
+inline bool ValidCharacterStat(uint64_t id, const PKT_CharacterStat& s) {
+    // 기존 프로토콜의 is_alive 바이트는 DB와 동일하게 1=생존, 0=사망.
+    return id && id == s.character_id && s.level && s.hp_max &&
+        s.hp <= s.hp_max && s.mp <= s.mp_max &&
+        static_cast<uint8_t>(s.is_alive) == (s.hp > 0 ? 1 : 0);
+}
 // ---------------------------------------------------------

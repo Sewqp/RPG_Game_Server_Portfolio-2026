@@ -17,11 +17,11 @@ private:
     void OnAdventureInfo(std::shared_ptr<Session>, PKT_Adventure*);
     void OnGuildInfo(std::shared_ptr<Session>, PKT_Guild*);
     void OnCharacterInfo(std::shared_ptr<Session>, PKT_Character*);
-    void OnCharacterStat(std::shared_ptr<Session>, PKT_CharacterStat*);
+    void OnStatQuery(std::shared_ptr<Session>, const PKT_StatQuery&);
     void OnItemDictionary(std::shared_ptr<Session>, PKT_ItemDictionary*);
     void OnItemInstance(std::shared_ptr<Session>, PKT_ItemInstance*);
     void OnInventory(std::shared_ptr<Session>, PKT_Inventory*);
     void OnAuction(std::shared_ptr<Session>, PKT_Auction*);
-    void OnEnterRoom(std::shared_ptr<Session>, PKT_EnterRoom*);
-    void OnLeaveRoom(std::shared_ptr<Session>, PKT_LeaveRoom*);
+    bool CanPlay(const Session&, uint64_t character);
+    void OnDungeon(std::shared_ptr<Session>, PacketID, const char*, size_t);
 };

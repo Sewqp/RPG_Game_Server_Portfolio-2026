@@ -1,0 +1,10 @@
+MySQL and Redis temporary loopback, no production data
+owner
+HTTP login=ok unauthenticated=401 unowned=403 bad_id=400
+ROOM workers=32 map=27 distinct_instances=1
+TICKET ttl_at_most_30s=true forced_expiry=denied
+TCP owner_hp=100 no_ticket=denied wrong_character=denied reuse=denied client_write_before_and_after_bind=denied cache_untouched=yes
+TCP simultaneous_redemption=2 accepted=1 rejected=1
+STAT rejected=id,hp,mp,alive,level server_hp=73 after_client_write=73
+REVOKE ownership_removed=denied replaced_login=denied outdated_ticket=denied logout=denied
+PASS owner + TCP + Redis + MySQL

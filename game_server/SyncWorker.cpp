@@ -45,13 +45,14 @@ void SyncWorker::SyncLoop() {
 void SyncWorker::FlushAll() {
     AsyncLogger::GetInstance().Log("Redis → MySQL 동기화 시작");
 
-    auto ids = RedisManager::GetInstance().PopDirtyIds();
+    auto ids = RedisManager::GetInstance().GetDirtyIds();
     int successCount = 0;
 
     for (uint64_t characterId : ids) {
         PKT_CharacterStat stat{};
         if (RedisManager::GetInstance().GetCharacterStat(characterId, stat)) {
-            if (DBManager::GetInstance().UpdateCharacterStat(stat))
+            if (DBManager::GetInstance().UpdateCharacterStat(stat) &&
+                RedisManager::GetInstance().ConfirmSaved(characterId, stat))
                 ++successCount;
         }
     }

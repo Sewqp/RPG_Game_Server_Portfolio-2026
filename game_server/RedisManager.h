@@ -17,11 +17,16 @@ public:
     bool DeleteCharacterStat(uint64_t characterId);
 
     // [세션 캐시]
+    bool ConsumeStatTicket(const uint8_t* bytes, uint64_t character,
+        uint64_t& user, std::string& fingerprint);
+    bool ReadCurrentStat(uint64_t user, const std::string& fingerprint,
+        uint64_t character, PKT_CharacterStat& dbValue);
     bool SetSession(uint64_t sessionId, uint64_t characterId);
     bool GetSession(uint64_t sessionId, uint64_t& outCharacterId);
     bool DeleteSession(uint64_t sessionId);
 
-    std::vector<uint64_t> PopDirtyIds();
+    std::vector<uint64_t> GetDirtyIds();
+    bool ConfirmSaved(uint64_t characterId, const PKT_CharacterStat& saved);
 
 private:
     RedisManager();

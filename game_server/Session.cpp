@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "SessionManager.h"
 #include "AsyncLogger.h"
 #include "PacketHandler.h"
 #include "PacketBufferPool.h"
@@ -10,8 +11,8 @@ Session::Session(SOCKET sock)
     : m_sock(sock)
     , m_sessionId(++GSessionIdAllocator)
 {
-    ZeroMemory(&m_recvOverlapped, sizeof(m_recvOverlapped));
-    ZeroMemory(&m_sendOverlapped, sizeof(m_sendOverlapped));
+    m_recvOverlapped.base = {};
+    m_sendOverlapped.base = {};
     AsyncLogger::GetInstance().Log("Session Created. ID: " + std::to_string(m_sessionId));
 }
 
@@ -44,6 +45,8 @@ void Session::PostRecv() {
     if (result == SOCKET_ERROR) {
         int error = WSAGetLastError();
         if (error != WSA_IO_PENDING) {
+            m_recvOverlapped.keepAlive.reset();
+            SessionManager::GetInstance().RemoveSession(m_sessionId);
             AsyncLogger::GetInstance().LogError(
                 "PostRecv Failed. Error Code: " + std::to_string(error));
         }
@@ -51,7 +54,7 @@ void Session::PostRecv() {
 }
 
 void Session::PostSend(char* data, size_t size) {
-    if (size > PacketBufferPool::BLOCK_SIZE) {
+    if (!data || !size || size > PacketBufferPool::BLOCK_SIZE) {
         AsyncLogger::GetInstance().LogError(
             "PostSend 크기 초과. Size: " + std::to_string(size));
         return;
@@ -63,11 +66,12 @@ void Session::PostSend(char* data, size_t size) {
     std::memcpy(sendData.data(), data, size);
     {
         std::lock_guard<std::mutex> lock(m_sendLock);
+        if (m_sendStopped) return;
         m_sendQueue.push(std::move(sendData));
+        if (m_isSending) return;
+        m_isSending = true;
     }
-    if (m_isSending.exchange(true) == false) {
-        RegisterSend();
-    }
+    RegisterSend();
 }
 
 void Session::RegisterSend() {
@@ -83,8 +87,8 @@ void Session::RegisterSend() {
     // [base만 초기화 — shared_ptr까지 날리면 안 됨]
     ZeroMemory(&m_sendOverlapped, sizeof(OVERLAPPED));
     m_sendOverlapped.io_type = IO_TYPE::SEND;
-    m_sendOverlapped.wsa_buf.buf = data.data();
-    m_sendOverlapped.wsa_buf.len = static_cast<ULONG>(data.size);
+    m_sendOverlapped.wsa_buf.buf = data.data() + m_sendOffset;
+    m_sendOverlapped.wsa_buf.len = static_cast<ULONG>(data.size - m_sendOffset);
     m_sendOverlapped.keepAlive = shared_from_this(); // [Overlapped에 수명 연결]
 
     DWORD sendBytes = 0;
@@ -101,20 +105,40 @@ void Session::RegisterSend() {
     if (result == SOCKET_ERROR) {
         int error = WSAGetLastError();
         if (error != WSA_IO_PENDING) {
-            m_isSending = false;
+            m_sendOverlapped.keepAlive.reset();
+            StopSendLocked();
             AsyncLogger::GetInstance().LogError(
                 "WSASend Failed. Error Code: " + std::to_string(error));
         }
     }
 }
 
-void Session::SendCompleted() {
+// 완료 통보를 받았거나 등록 자체가 실패한 경우에만 큐를 비운다.
+void Session::StopSendLocked() {
+    m_sendStopped = true;
+    m_isSending = false;
+    m_sendOffset = 0;
+    while (!m_sendQueue.empty()) m_sendQueue.pop();
+    shutdown(m_sock, SD_BOTH);
+}
+
+void Session::SendCompleted(DWORD transferred) {
     {
         std::lock_guard<std::mutex> lock(m_sendLock);
-        m_sendQueue.pop();
+        if (m_sendQueue.empty() || !transferred ||
+            transferred > m_sendQueue.front().size - m_sendOffset) {
+            StopSendLocked();
+            return;
+        }
+        m_sendOffset += transferred;
+        if (m_sendOffset == m_sendQueue.front().size) {
+            m_sendQueue.pop();
+            m_sendOffset = 0;
+        }
     }
     RegisterSend();
 }
+
 void Session::OnRecvCompleted(int bytes) {
     if (!m_ringBuffer.Write(m_recvBuffer.data(), bytes)) {
         AsyncLogger::GetInstance().LogError(

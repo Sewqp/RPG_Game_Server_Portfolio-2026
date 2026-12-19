@@ -13,7 +13,7 @@ DBManager& DBManager::GetInstance() {
 
 DBManager::~DBManager() {
     for (auto* conn : m_connectionPool)
-        mysql_close(conn);
+        if(conn) mysql_close(conn);
     m_connectionPool.clear();
     mysql_library_end();
 }
@@ -25,22 +25,26 @@ void DBManager::Init(const std::string& host, const std::string& user,
     mysql_library_init(0, nullptr, nullptr);
 
     for (int i = 0; i < CONNECTION_POOL_SIZE; ++i) {
-        MYSQL* conn = mysql_init(nullptr);
-        if (!conn) {
-            AsyncLogger::GetInstance().LogError("mysql_init 실패");
-            return;
-        }
-        if (!mysql_real_connect(conn, host.c_str(), user.c_str(),
-                password.c_str(), schema.c_str(), 3306, nullptr, 0)) {
-            AsyncLogger::GetInstance().LogError(
-                "MySQL 연결 실패: " + std::string(mysql_error(conn)));
-            mysql_close(conn);
-            return;
-        }
-        mysql_set_character_set(conn, "utf8mb4");
+        MYSQL* conn=OpenConnection();
+        if(!conn) return;
         m_connectionPool.push_back(conn);
     }
     AsyncLogger::GetInstance().Log("DBManager 초기화 완료");
+}
+
+MYSQL* DBManager::OpenConnection() {
+    MYSQL* conn=mysql_init(nullptr);
+    if(!conn) return nullptr;
+    unsigned seconds=5;
+    mysql_options(conn,MYSQL_OPT_CONNECT_TIMEOUT,&seconds);
+    if(!mysql_real_connect(conn,m_host.c_str(),m_user.c_str(),m_password.c_str(),
+            m_schema.c_str(),3306,nullptr,CLIENT_FOUND_ROWS) ||
+            mysql_set_character_set(conn,"utf8mb4")!=0){
+        AsyncLogger::GetInstance().LogError("MySQL 연결 실패: "+std::string(mysql_error(conn)));
+        mysql_close(conn);
+        return nullptr;
+    }
+    return conn;
 }
 
 MYSQL* DBManager::GetConnection() {
@@ -50,8 +54,20 @@ MYSQL* DBManager::GetConnection() {
         AsyncLogger::GetInstance().LogError("DBManager 커넥션 획득 타임아웃 (5초)");
         return nullptr;
     }
+    if(!m_connectionPool.back()){
+        for(auto& candidate:m_connectionPool) if(candidate){
+            std::swap(candidate,m_connectionPool.back());
+            break;
+        }
+    }
     auto* conn = m_connectionPool.back();
     m_connectionPool.pop_back();
+    lock.unlock();
+    // 폐기한 연결의 슬롯은 다음 대여 시 복구한다. 재연결 도중 풀 잠금은 잡지 않는다.
+    if(!conn){
+        conn=OpenConnection();
+        if(!conn) ReturnConnection(nullptr);
+    }
     return conn;
 }
 
@@ -112,6 +128,7 @@ bool DBManager::InsertCharacter(const PKT_Character& pkt) {
 }
 
 bool DBManager::UpdateCharacterStat(const PKT_CharacterStat& pkt) {
+    if (!ValidCharacterStat(pkt.character_id, pkt)) return false;
     MYSQL* conn = GetConnection();
     if (!conn) return false;
 
@@ -148,6 +165,7 @@ bool DBManager::UpdateCharacterStat(const PKT_CharacterStat& pkt) {
     b[7].buffer_type = MYSQL_TYPE_LONGLONG; b[7].buffer = &char_id;  b[7].is_unsigned = 1;
 
     bool ok = (mysql_stmt_bind_param(stmt, b) == 0 && mysql_stmt_execute(stmt) == 0);
+    if (ok && mysql_stmt_affected_rows(stmt) != 1) ok = false;
     if (!ok)
         AsyncLogger::GetInstance().LogError(
             "캐릭터 스탯 업데이트 실패: " + std::string(mysql_stmt_error(stmt)));
@@ -483,4 +501,134 @@ bool DBManager::SelectAuction(uint64_t auctionId, PKT_Auction& outPkt) {
     mysql_stmt_close(stmt);
     ReturnConnection(conn);
     return true;
+}
+
+// 소유권이 바뀌었거나 삭제된 행은 다음 조회부터 거절한다.
+bool DBManager::LoadOwnedStat(uint64_t user, uint64_t character, PKT_CharacterStat& out) {
+    if (!user || !character) return false;
+    MYSQL* conn = GetConnection();
+    if (!conn) return false;
+    auto* stmt = mysql_stmt_init(conn);
+    constexpr char sql[] =
+        "SELECT s.level,s.hp_max,s.hp,s.mp_max,s.mp,s.is_alive,s.last_map_id "
+        "FROM character_owner o JOIN character_stat s ON s.character_id=o.character_id "
+        "WHERE o.user_id=? AND o.character_id=?";
+    MYSQL_BIND in[2]{}, values[7]{};
+    uint32_t cols[7]{};
+    bool nulls[7]{};
+    for (int i=0; i<2; ++i) {
+        in[i].buffer_type=MYSQL_TYPE_LONGLONG;
+        in[i].is_unsigned=true;
+        in[i].buffer=i ? &character : &user;
+    }
+    for (int i=0; i<7; ++i) {
+        values[i].buffer_type=MYSQL_TYPE_LONG;
+        values[i].is_unsigned=true;
+        values[i].buffer=&cols[i];
+        values[i].is_null=&nulls[i];
+    }
+    bool ok=stmt && !mysql_stmt_prepare(stmt,sql,sizeof(sql)-1) &&
+        !mysql_stmt_bind_param(stmt,in) && !mysql_stmt_execute(stmt) &&
+        !mysql_stmt_bind_result(stmt,values) && !mysql_stmt_fetch(stmt);
+    if (stmt) mysql_stmt_close(stmt);
+    ReturnConnection(conn);
+    for (bool missing : nulls) if (missing) return false;
+    if (!ok || cols[5]>1) return false;
+    out={{sizeof(PKT_CharacterStat),PacketID::CHARACTER_STAT_INFO}, character,
+         cols[0],cols[1],cols[2],cols[3],cols[4],static_cast<Status>(cols[5]),cols[6]};
+    return ValidCharacterStat(character,out);
+}
+
+namespace {
+struct DungeonStatement {
+    MYSQL_STMT* stmt;
+    explicit DungeonStatement(MYSQL* db,const char* query) : stmt(mysql_stmt_init(db)) {
+        if(stmt && mysql_stmt_prepare(stmt,query,static_cast<unsigned long>(strlen(query)))){
+            mysql_stmt_close(stmt);
+            stmt=nullptr;
+        }
+    }
+    ~DungeonStatement(){ if(stmt) mysql_stmt_close(stmt); }
+    bool Execute(MYSQL_BIND* params) {
+        return stmt && !mysql_stmt_bind_param(stmt,params) && !mysql_stmt_execute(stmt);
+    }
+    bool Owned(MYSQL_BIND* params) {
+        if(!Execute(params) || mysql_stmt_store_result(stmt)) return false;
+        const bool found=mysql_stmt_num_rows(stmt)==1;
+        mysql_stmt_free_result(stmt);
+        return found;
+    }
+};
+MYSQL_BIND DungeonParam(void* value,enum_field_types type){
+    MYSQL_BIND bind{};
+    bind.buffer=value;
+    bind.buffer_type=type;
+    bind.is_unsigned=true;
+    return bind;
+}
+}
+
+bool DBManager::GrantDungeon(const std::string& run,uint32_t map,
+    const std::vector<std::pair<uint64_t,uint64_t>>& party,uint32_t tokens) {
+    if(run.size()!=32 || !tokens || party.empty()) return false;
+    MYSQL* conn=GetConnection();
+    if(!conn) return false;
+    bool ok=!mysql_query(conn,"START TRANSACTION");
+    if(ok){
+        DungeonStatement owner(conn,
+            "SELECT 1 FROM character_owner WHERE character_id=? AND user_id=? FOR UPDATE");
+        DungeonStatement receipt(conn,
+            "INSERT INTO dungeon_receipt(run_id,character_id,map_id,tokens) VALUES(UNHEX(?),?,?,?)");
+        DungeonStatement paid(conn,
+            "SELECT 1 FROM dungeon_receipt WHERE run_id=UNHEX(?) AND character_id=? AND map_id=? AND tokens=?");
+        DungeonStatement credit(conn,
+            "INSERT INTO dungeon_wallet(character_id,tokens) VALUES(?,?) "
+            "ON DUPLICATE KEY UPDATE tokens=tokens+?");
+        for(auto [character,user]:party) {
+            MYSQL_BIND ids[]={DungeonParam(&character,MYSQL_TYPE_LONGLONG),DungeonParam(&user,MYSQL_TYPE_LONGLONG)};
+            if(!owner.Owned(ids)){ok=false;break;}
+            MYSQL_BIND line[4]{};
+            line[0].buffer_type=MYSQL_TYPE_STRING;
+            line[0].buffer=const_cast<char*>(run.data());
+            line[0].buffer_length=32;
+            line[1]=ids[0];
+            line[2]=DungeonParam(&map,MYSQL_TYPE_LONG);
+            line[3]=DungeonParam(&tokens,MYSQL_TYPE_LONG);
+            if(!receipt.Execute(line)){
+                // 동일한 지급 내역이 커밋된 경우에만 재처리를 성공으로 본다.
+                if(receipt.stmt && mysql_stmt_errno(receipt.stmt)==1062 && paid.Owned(line)) continue;
+                ok=false; break;
+            }
+            MYSQL_BIND wallet[]={line[1],line[3],line[3]};
+            if(!credit.Execute(wallet)){ok=false;break;}
+        }
+    }
+    const bool uncertain=ok && mysql_commit(conn)!=0;
+    // 커밋 결과를 믿을 수 없는 연결은 폐기한다. 미커밋 상태가 다음 사용자에게 넘어가지 않는다.
+    if(uncertain || (!ok && mysql_rollback(conn))){
+        mysql_close(conn);
+        conn=nullptr;
+    }
+    ReturnConnection(conn);
+    if(!uncertain) return ok;
+    // 기존 연결과 분리된 세션에서 마지막 타격 당시 전원의 지급 내역을 대조한다.
+    MYSQL* verify=GetConnection();
+    if(!verify) return false;
+    bool confirmed=true;
+    {
+        DungeonStatement paid(verify,
+            "SELECT 1 FROM dungeon_receipt WHERE run_id=UNHEX(?) AND character_id=? AND map_id=? AND tokens=?");
+        for(auto [character,user]:party){
+            MYSQL_BIND args[4]{};
+            args[0].buffer_type=MYSQL_TYPE_STRING;
+            args[0].buffer=const_cast<char*>(run.data());
+            args[0].buffer_length=32;
+            args[1]=DungeonParam(&character,MYSQL_TYPE_LONGLONG);
+            args[2]=DungeonParam(&map,MYSQL_TYPE_LONG);
+            args[3]=DungeonParam(&tokens,MYSQL_TYPE_LONG);
+            if(!paid.Owned(args)){confirmed=false;break;}
+        }
+    }
+    ReturnConnection(verify);
+    return confirmed;
 }
