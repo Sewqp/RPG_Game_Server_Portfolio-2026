@@ -1,5 +1,7 @@
 # RPG GAME SERVER PORTFOLIO 2026
 
+[커밋 히스토리](#커밋-히스토리) · [4인 던전 동시 공격](docs/combat.md) · [송신·저장 재시도](docs/20261219-server-checks.md) · [캐릭터 조회 권한](docs/20261219-state-ownership.md)
+
 ## 사용 AI 모델
 - **Local LLM**: Meta LLaMA 3.1 8B Instruct → Qwen 2.5 Coder 14B (업그레이드)
 - **플랫폼**: LM Studio
@@ -9,13 +11,15 @@
 
 ## 의존성 (Dependencies)
 - Windows IOCP (ws2_32, mswsock)
-- MySQL Connector/C++ 8.x (`mysqlcppconn.lib`)
+- MySQL 8.0 C API (`libmysql.lib`)
 - Redis (hiredis)
 - Node.js (Express, mysql2, ioredis, winston)
 
 ---
 
 ## 커밋 히스토리
+
+[전체 커밋 보기](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commits/release/) · [최근 던전 변경 내역](#4인-던전-동시-공격과-보상-정산)
 
 ### First commit
 **2026-03-17**
@@ -142,6 +146,38 @@
 - Redis 세션 키 충돌 수정 — `session:` → `game_session:` / `auth_session:` 분리
 - Node.js 에러 분석 LLM Anthropic API → 로컬 LM Studio 교체 (통일성)
 
+### UPDATE
+**2026-06-15**
+- RingBuffer에서 패킷을 조립하기 전에 크기 상한을 검사하도록 변경 [`2d662eb`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/2d662ebd90a3ef9d9699f28964a467993b735e6d)
+- SyncWorker가 Redis 전체를 탐색하던 방식을 변경된 캐릭터 ID만 조회하는 Dirty Set으로 교체 [`63c481d`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/63c481d9b05b39cecd4e6460b1843b5865df001b)
+
+### UPDATE
+**2026-06-25**
+- RedisManager에 Dirty Set 처리를 반영하고 [클래스·시퀀스 다이어그램](architecture.md) 추가 [`827baa0`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/827baa07fa1dca20dce93311e03f84cee90a0e70)
+
+### UPDATE
+**2026-08-16**
+- 로컬에서 더미 클라이언트 30,000개 연결 성공. 당시 클라이언트 평균 송신량 123,092 pkt/s를 [부하 시험 기록](#스트레스-테스트-결과-권한-검사-도입-전)에 반영 [`855f20f`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/855f20f18397b9902a345f73e2be93180938987b)
+- 소스 파일 BOM 제거 및 Discord 알림 메시지 인코딩 수정 [`234fb87`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/234fb8727ca070b12851aa098a5b7b79012aa01f)
+
+### UPDATE
+**2026-09-03**
+- node_modules 추적 해제 및 로그·개인 빌드 설정 제외 규칙 정리 [`6b4542a`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/6b4542a1deff0b52928c32ccf0e1c1177d7166af) [`4c7853b`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/4c7853b35d49f42fa6cd8365f8df42ad699caa40)
+- C++20에서 AsyncLogger의 UTF-8 문자열 리터럴로 발생한 컴파일 오류 수정 [`1644600`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/164460055af32b99b104a28b2f593a94c3a93dc3)
+- 패킷 조립과 송신에 쓰는 512바이트 버퍼를 PacketBufferPool에서 재사용하도록 변경 [`d10ac68`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/d10ac68daa07c5f1e28fd7e90d7fafdf6b0eb99a)
+
+### 4인 던전 동시 공격과 보상 정산
+**2026-12-20** · [`91706a7`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/91706a7dc8d3c1f5585f4573e498021bd4ffe3e0)
+
+- **룸 관리** — 맵 번호와 방 번호를 분리하고 각 방의 정원을 4명으로 제한했다. 첫 공격이 들어온 방은 신규 입장 대상에서 제외했다. [입장·전투·퇴장 검증](docs/dungeon.md)
+- **동시 공격** — 방 진행 번호를 공유하던 탓에 네 명의 첫 공격 중 한 건만 반영됐다. 캐릭터별 공격 번호를 따로 두고 100개 방에서 첫 공격을 다시 시험했다. 수정 전에는 400건 중 100건, 수정 후에는 세 차례 모두 400건이 반영됐다. [수정 전](docs/combat-before.txt) · [수정 후](docs/combat-3.txt)
+- **중복 판정** — 8개 스레드에서 캐릭터마다 같은 공격을 두 번씩 요청했다. 1,000회 모두 각 캐릭터의 공격 한 건만 반영됐다. [시험 방법](docs/combat.md)
+- **파티 보상** — 세 번째 캐릭터의 잔액 저장을 실패시켰을 때 지급 기록은 0건이었다. 재시도 후 네 명에게 각각 100토큰이 지급됐고 같은 요청을 다시 보내도 합계는 400토큰으로 유지됐다. [정산 기록](docs/combat-3.txt)
+- **스탯 조회** — 클라이언트의 스탯 직접 쓰기를 차단하고 로그인한 계정이 소유한 캐릭터에 한해 30초짜리 일회용 조회권을 발급한다. [조회권 검증](docs/20261219-state-ownership.md)
+- **부분 송신·저장 재시도** — 미송신 구간을 이어 보내고 MySQL 저장에 실패한 캐릭터는 다음 동기화까지 대기 목록에 남긴다. [수정 전후 비교](docs/20261219-server-checks.md) · [회귀 검사 7건](docs/combat-regression.txt)
+
+12월 19일 송신·저장 시험에서 사용한 로컬 기준 버전 `d8c8edc`와 같은 소스는 공개 커밋 [`d10ac68`](https://github.com/Sewqp/RPG_Game_Server_Portfolio-2026/commit/d10ac68daa07c5f1e28fd7e90d7fafdf6b0eb99a)에서 확인할 수 있다.
+
 ---
 
 ## 시스템 아키텍처
@@ -160,16 +196,18 @@
 │  └─ AcceptEx × 256 (비동기 다중 Accept)                     │
 │                                                             │
 │  IocpCore                                                   │
-│  └─ Worker Thread Pool (hw_concurrency × 2)                 │
+│  └─ IOCP completion threads                                 │
 │       ├─ ACCEPT  → Session 생성 & IOCP 등록                 │
-│       ├─ RECV    → RingBuffer → PacketHandler               │
+│       ├─ RECV    → QueueReceive (최대 4,096건)              │
+│       │            → 처리 스레드 4개 → RingBuffer           │
 │       └─ SEND    → 송신 큐 처리                             │
 │                                                             │
-│  PacketHandler  (PacketID 1000~1007)                        │
-│  └─ OnCharacterStat → RedisManager::SetCharacterStat        │
+│  PacketHandler                                              │
+│  ├─ OnStatQuery → 일회용 조회권 검증 → 스탯 조회            │
+│  └─ OnDungeon → RoomManager → 전투 및 보상 정산             │
 │                                                             │
 │  SyncWorker  (30초 주기)                                    │
-│  └─ Redis SMEMBERS → DBManager::UpdateCharacterStat             │
+│  └─ Redis SMEMBERS → DBManager::UpdateCharacterStat         │
 └───────────┬────────────────────────┬────────────────────────┘
             │                        │
             ▼                        ▼
@@ -244,6 +282,7 @@ C++ 게임 서버 (IOCP)
 ├── Session.h/.cpp          ✅ 완성
 ├── SessionManager.h/.cpp   ✅ 완성
 ├── RingBuffer.h/.cpp       ✅ 완성
+├── PacketBufferPool.h/.cpp ✅ 완성
 ├── Acceptor.h/.cpp         ✅ 완성
 ├── PacketHandler.h/.cpp    ✅ 완성
 ├── DBManager.h/.cpp        ✅ 완성
@@ -268,12 +307,7 @@ Node.js 웹 서버
     └── ranking.js          ✅ 완성
 ```
 
-**진행률**
-```
-C++       : 14 / 14 파일 완성 (100%)
-Node.js   : 10 / 10 파일 완성 (100%)
-전체      : 24 / 24 파일 완성 (100%)
-```
+[서버 코드](game_server/) · [테스트 코드](tests/) · [검증 기록](docs/)
 
 ---
 
@@ -284,7 +318,9 @@ Node.js   : 10 / 10 파일 완성 (100%)
 - [x] 더미 클라이언트 행동 다양화 — 5단계 시나리오, PKT_EnterRoom/LeaveRoom
 - [x] 인증 서버 구축 (JWT + bcrypt + Redis 세션, users 테이블)
 - [x] 30,000명 동시 접속 테스트 — 성공률 100%, 클라이언트 송신량 123,092 pkt/s
-- [ ] 성능 최적화 (메모리 풀 등)
+- [x] 패킷 조립·송신 버퍼 풀 적용
+- [x] 부분 송신 처리 및 MySQL 저장 실패 재시도
+- [x] 캐릭터 조회 권한 검사와 4인 던전 동시 공격·보상 정산 검증
 
 ---
 
